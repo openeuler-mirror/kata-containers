@@ -1,0 +1,19 @@
+[package]
+authors = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+name = "shim-ctl"
+version = "0.1.0"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[dependencies]
+anyhow = { workspace = true }
+tokio = { features = ["rt", "rt-multi-thread"], workspace = true }
+
+# Local dependencies
+common = { workspace = true }
+runtimes = { workspace = true }
+
+[features]
+default = ["runtimes/default"]

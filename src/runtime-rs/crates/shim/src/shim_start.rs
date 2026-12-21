@@ -1,0 +1,291 @@
+// Copyright (c) 2019-2022 Alibaba Cloud
+// Copyright (c) 2019-2022 Ant Group
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+use std::{
+    fs,
+    io::Write,
+    os::unix::{io::IntoRawFd, net::UnixStream, prelude::OsStrExt},
+    path::{Path, PathBuf},
+};
+
+use anyhow::{anyhow, Context, Result};
+use kata_sys_util::spec::get_bundle_path;
+use kata_types::{container::ContainerType, k8s};
+use unix_socket::UnixListener;
+
+use crate::{
+    core_sched,
+    shim::{socket_path, ShimExecutor, ENV_KATA_RUNTIME_BIND_FD},
+    Error,
+};
+
+impl ShimExecutor {
+    pub fn start(&mut self) -> Result<()> {
+        self.args.validate(false).context("validate")?;
+
+        let address = self.do_start().context("do start")?;
+        std::io::stdout()
+            .write_all(address.as_os_str().as_bytes())
+            .context("failed to write stdout")?;
+        Ok(())
+    }
+
+    fn do_start(&mut self) -> Result<PathBuf> {
+        let bundle_path = get_bundle_path().context("get bundle path")?;
+
+        let mut container_type = ContainerType::PodSandbox;
+        let mut id = None;
+
+        if let Ok(spec) = self.load_oci_spec(&bundle_path) {
+            (container_type, id) = k8s::container_type_with_id(&spec);
+        }
+
+        match container_type {
+            ContainerType::PodSandbox | ContainerType::SingleContainer => self.start_new_shim(
+                &bundle_path,
+                std::env::var("SCHED_CORE").ok().as_deref(),
+                core_sched::core_sched_create,
+            ),
+            ContainerType::PodContainer => {
+                let sid = id
+                    .ok_or(Error::InvalidArgument)
+                    .context("get sid for container")?;
+                let address = self.socket_address(&sid).context("socket address")?;
+                self.write_address(&bundle_path, &address)?;
+                Ok(address)
+            }
+        }
+    }
+
+    fn start_new_shim(
+        &self,
+        bundle_path: &Path,
+        core_sched_value: Option<&str>,
+        create_core_sched: impl FnOnce(usize) -> Result<(), nix::errno::Errno>,
+    ) -> Result<PathBuf> {
+        // Children inherit the cookie across fork/exec. Activate before binding
+        // the listener so containerd sees the error and no socket needs cleanup.
+        try_core_sched(core_sched_value, create_core_sched).context("enable core scheduling")?;
+        let address = self.socket_address(&self.args.id)?;
+        let socket = new_listener(&address)?;
+        let child_pid = self.create_shim_process(socket)?;
+        self.write_pid_file(bundle_path, child_pid)?;
+        self.write_address(bundle_path, &address)?;
+        Ok(address)
+    }
+
+    fn new_command(&self) -> Result<std::process::Command> {
+        if self.args.id.is_empty()
+            || self.args.namespace.is_empty()
+            || self.args.publish_binary.is_empty()
+        {
+            return Err(anyhow!("invalid param"));
+        }
+
+        let bundle_path = get_bundle_path().context("get bundle path")?;
+        let self_exec = std::env::current_exe().map_err(Error::SelfExec)?;
+        let mut command = std::process::Command::new(self_exec);
+
+        command
+            .current_dir(bundle_path)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .arg("-id")
+            .arg(&self.args.id)
+            .arg("-namespace")
+            .arg(&self.args.namespace)
+            .arg("-address")
+            .arg(&self.args.address)
+            .arg("-publish-binary")
+            .arg(&self.args.publish_binary)
+            .env("RUST_BACKTRACE", "1");
+
+        if self.args.debug {
+            command.arg("-debug");
+        }
+
+        Ok(command)
+    }
+
+    fn create_shim_process<T: IntoRawFd>(&self, socket: T) -> Result<u32> {
+        let mut cmd = self.new_command().context("new command")?;
+        cmd.env(
+            ENV_KATA_RUNTIME_BIND_FD,
+            format!("{}", socket.into_raw_fd()),
+        );
+        let child = cmd
+            .spawn()
+            .map_err(Error::SpawnChild)
+            .context("spawn child")?;
+
+        Ok(child.id())
+    }
+}
+
+fn try_core_sched(
+    value: Option<&str>,
+    create: impl FnOnce(usize) -> Result<(), nix::errno::Errno>,
+) -> Result<()> {
+    if value.is_some_and(|v| !v.is_empty()) {
+        create(core_sched::PROCESS_GROUP)?;
+    }
+    Ok(())
+}
+
+fn new_listener(address: &Path) -> Result<UnixListener> {
+    let file_path = socket_path(address)?;
+    let file_path = file_path.as_path();
+    if let Some(parent_dir) = file_path.parent() {
+        fs::create_dir_all(parent_dir).context("create parent dir")?;
+    }
+
+    match UnixListener::bind(file_path) {
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+            // The socket file of a shim that exited without cleaning up stays
+            // at the address and makes every later start of the same sandbox
+            // fail. Only a live shim accepts connections, so leave it alone.
+            if UnixStream::connect(file_path).is_ok() {
+                return Err(e).context("bind address: socket in use by a running shim");
+            }
+            fs::remove_file(file_path).context("remove stale socket")?;
+            UnixListener::bind(file_path).context("bind address after removing stale socket")
+        }
+        res => res.context("bind address"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::Cell, path::Path};
+
+    use nix::errno::Errno;
+
+    use serial_test::serial;
+
+    use super::*;
+    use crate::Args;
+
+    #[test]
+    fn test_core_sched_activation() {
+        for (value, requested) in [
+            (None, false),
+            (Some(""), false),
+            (Some("1"), true),
+            (Some("0"), true),
+        ] {
+            for outcome in [Ok(()), Err(Errno::EINVAL)] {
+                let called = Cell::new(false);
+                let result = try_core_sched(value, |scope| {
+                    called.set(true);
+                    assert_eq!(scope, core_sched::PROCESS_GROUP);
+                    outcome
+                });
+                assert_eq!(called.get(), requested);
+                if requested && outcome.is_err() {
+                    assert_eq!(
+                        result.unwrap_err().downcast_ref::<Errno>(),
+                        Some(&Errno::EINVAL)
+                    );
+                } else {
+                    result.unwrap();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_core_sched_failure_prevents_listener_and_child_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let executor = ShimExecutor::new(Args {
+            id: format!(
+                "core-sched-{}",
+                dir.path().file_name().unwrap().to_str().unwrap()
+            ),
+            namespace: "core-sched-test".into(),
+            address: "containerd.sock".into(),
+            publish_binary: "containerd".into(),
+            ..Default::default()
+        });
+        let address = executor.socket_address(&executor.args.id).unwrap();
+        let path = socket_path(&address).unwrap();
+        assert!(!path.exists());
+        let error = executor
+            .start_new_shim(dir.path(), Some("1"), |_| Err(Errno::EINVAL))
+            .unwrap_err();
+        assert_eq!(error.downcast_ref::<Errno>(), Some(&Errno::EINVAL));
+        assert!(format!("{error:#}").contains("enable core scheduling"));
+        assert!(!path.exists());
+        assert!(!dir.path().join("shim.pid").exists());
+        assert!(!dir.path().join("address").exists());
+    }
+
+    #[test]
+    #[serial]
+    fn test_new_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let bundle_path = dir.path();
+        std::env::set_current_dir(bundle_path).unwrap();
+
+        let args = Args {
+            id: "default_id".into(),
+            namespace: "default_namespace".into(),
+            address: "default_address".into(),
+            publish_binary: "containerd".into(),
+            bundle: bundle_path.to_str().unwrap().into(),
+            ..Default::default()
+        };
+        let mut executor = ShimExecutor::new(args);
+
+        let cmd = executor.new_command().unwrap();
+        assert_eq!(cmd.get_args().len(), 8);
+        assert_eq!(cmd.get_envs().len(), 1);
+        assert_eq!(cmd.get_current_dir().unwrap(), get_bundle_path().unwrap());
+
+        executor.args.debug = true;
+        let cmd = executor.new_command().unwrap();
+        assert_eq!(cmd.get_args().len(), 9);
+        assert_eq!(cmd.get_envs().len(), 1);
+        assert_eq!(cmd.get_current_dir().unwrap(), get_bundle_path().unwrap());
+    }
+
+    #[test]
+    #[serial]
+    fn test_new_listener() {
+        let path = "/tmp/aaabbbccc";
+        let uds_path = format!("unix://{}", path);
+        std::fs::remove_file(path).ok();
+
+        let _ = new_listener(Path::new(&uds_path)).unwrap();
+        std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn test_new_listener_stale_socket() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("stale.sock");
+        let uds_path = format!("unix://{}", path.display());
+
+        // A listener that is dropped leaves its socket file behind, like a shim
+        // that exited without cleaning up.
+        drop(new_listener(Path::new(&uds_path)).unwrap());
+        assert!(path.exists());
+
+        let _listener = new_listener(Path::new(&uds_path)).unwrap();
+    }
+
+    #[test]
+    fn test_new_listener_live_socket() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("live.sock");
+        let uds_path = format!("unix://{}", path.display());
+
+        let _live = new_listener(Path::new(&uds_path)).unwrap();
+
+        assert!(new_listener(Path::new(&uds_path)).is_err());
+        assert!(path.exists());
+    }
+}

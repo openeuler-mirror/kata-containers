@@ -1,0 +1,28 @@
+[package]
+authors = ["The Kata Containers community <kata-dev@lists.katacontainers.io>"]
+categories = ["services"]
+description = "A library to provide service interface of Kata Containers"
+edition = "2018"
+homepage = "https://katacontainers.io/"
+keywords = ["container", "http", "kata"]
+license = "Apache-2.0"
+name = "shim-interface"
+readme = "README.md"
+repository = "https://github.com/kata-containers/kata-containers.git"
+version = "0.1.0"
+
+[dependencies]
+anyhow = "^1.0"
+bytes = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+hyperlocal = { workspace = true }
+kata-sys-util = { path = "../kata-sys-util" }
+kata-types = { path = "../kata-types" }
+nix = { workspace = true }
+tokio = { features = ["rt-multi-thread"], workspace = true }
+
+[dev-dependencies]
+tempfile = "3.19.1"
+test-utils = { path = "../test-utils" }

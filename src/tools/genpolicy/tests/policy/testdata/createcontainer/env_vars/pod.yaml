@@ -1,0 +1,47 @@
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gid-experiment
+  labels:
+    app: gid-experiment
+    labels.test.com/test-label1: test-value1
+spec:
+  runtimeClassName: kata-cc-isolation
+  containers:
+  - name: gid
+    image: "ghcr.io/burgerdev/weird-images/gid:latest@sha256:bdbb485bb9e3baf381a2957b9369b6051c6113097a5f8dcee27faff17624a2c0"
+    env:
+    - name: TEST_VAR1
+      valueFrom:
+        fieldRef:
+          apiVersion: v1
+          fieldPath: metadata.labels['labels.test.com/test-label1']
+    - name: TEST_VAR2
+      valueFrom:
+        configMapKeyRef:
+          name: envfrom
+          key: ENVFROMMAP2
+    - name: TEST_VAR3
+      valueFrom:
+        secretKeyRef:
+          name: envfrom
+          key: ENVFROMSEC1
+    - name: TEST_VAR4
+      valueFrom:
+        secretKeyRef:
+          name: envfrom
+          key: ENVFROMSEC2
+    - name: TEST_VAR5
+      valueFrom:
+        fieldRef:
+          apiVersion: v1
+          fieldPath: metadata.name
+    envFrom:
+    - configMapRef:
+        name: envfrom
+    - secretRef:
+        name: envfrom
+    securityContext:
+      runAsUser: 2
+      runAsGroup: 1

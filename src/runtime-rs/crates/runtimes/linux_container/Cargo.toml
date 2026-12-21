@@ -1,0 +1,16 @@
+[package]
+authors = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+name = "linux_container"
+version = "0.1.0"
+
+[dependencies]
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+tokio = { workspace = true }
+
+# Local dependencies
+common = { workspace = true }
+kata-types = { workspace = true }
+resource = { workspace = true }

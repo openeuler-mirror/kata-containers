@@ -151,7 +151,7 @@ jobs:
           push-to-registry: true
 
       - name: store-artifact ${{ matrix.asset }}
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ contains(matrix.asset, 'substrate') && 'kata-substrate-artifacts' || 'kata-artifacts' }}-amd64-${{ matrix.asset }}${{ inputs.tarball-suffix }}
           path: kata-build/kata-static-${{ matrix.asset }}.tar.zst
@@ -160,7 +160,7 @@ jobs:
 
       - name: store-extratarballs-artifact ${{ matrix.asset }}
         if: ${{ startsWith(matrix.asset, 'kernel-nvidia-gpu') }}
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kata-artifacts-amd64-${{ matrix.asset }}-modules${{ inputs.tarball-suffix }}
           path: kata-build/kata-static-${{ matrix.asset }}-modules.tar.zst
@@ -202,7 +202,7 @@ jobs:
           KATA_DEPLOY_COMPONENT: ${{ matrix.component }}
 
       - name: store-artifact ${{ matrix.component }}
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kata-artifacts-amd64-${{ matrix.component }}${{ inputs.tarball-suffix }}
           path: kata-deploy-build/kata-deploy-static-${{ matrix.component }}.tar.zst
@@ -295,7 +295,7 @@ jobs:
           VERIFY_COCO_EXTENSION_PROVENANCE: "yes"
 
       - name: store-artifact ${{ matrix.asset }}
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ contains(matrix.asset, 'substrate') && 'kata-substrate-artifacts' || 'kata-artifacts' }}-amd64-${{ matrix.asset }}${{ inputs.tarball-suffix }}
           path: kata-build/kata-static-${{ matrix.asset }}.tar.zst
@@ -407,7 +407,7 @@ jobs:
           MEASURED_ROOTFS: yes
 
       - name: store-artifact ${{ matrix.asset }}
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kata-artifacts-amd64-${{ matrix.asset }}${{ inputs.tarball-suffix }}
           path: kata-build/kata-static-${{ matrix.asset }}.tar.zst
@@ -464,21 +464,21 @@ jobs:
             echo "${tarball} size: ${tarball_size} bytes"
           done
       - name: store runtime-rs artifacts
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kata-static-tarball-amd64${{ inputs.tarball-suffix }}
           path: kata-static.tar.zst
           retention-days: 15
           if-no-files-found: error
       - name: store Go runtime artifacts
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kata-go-static-tarball-amd64${{ inputs.tarball-suffix }}
           path: kata-go-static.tar.zst
           retention-days: 15
           if-no-files-found: error
       - name: Store Substrate guest artifacts
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kata-static-substrate-tarball-amd64${{ inputs.tarball-suffix }}
           path: kata-static-substrate.tar.zst
